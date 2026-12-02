@@ -9,3 +9,9 @@ policies:
     group_wait: 30s
     group_interval: 5m
     repeat_interval: 4h
+    routes:
+      # 며칠씩 이어지는 정체성 알림은 하루 1번만 다시 보낸다. 규칙에 repeat: daily 라벨을 달면 여기로 온다.
+      - receiver: slack-email
+        object_matchers:
+          - ["repeat", "=", "daily"]
+        repeat_interval: 24h

@@ -271,6 +271,9 @@ groups:
         for: 15m
         labels:
           severity: warning
+          # 정리되기 전까지 같은 건수가 며칠씩 이어지는 알림이라 4시간마다 다시 보내면 소음만 된다.
+          # policies.yml의 하위 경로가 이 라벨을 보고 하루 1번만 다시 보낸다(2026-12-02 운영자 결정).
+          repeat: daily
         annotations:
           summary: "운송장이 5일 넘게 움직이지 않은 택배 주문 {{ $value }}건 — 어드민 택배 주문에서 확인"
 
@@ -458,27 +461,31 @@ groups:
     folder: Onuljang Alerts
     interval: 1m
     rules:
-      # 500ms 초과 1건 즉시 감지 — 규칙은 유지한다(운영자 결정 2026-09-15, 감지 자체를 끄는 안은 반려).
+      # 500ms 초과 감지 — 감지 자체는 유지한다(운영자 결정 2026-09-15, 끄는 안은 반려).
+      # 2026-12-02 운영자 결정: 1건마다 울리던 것을 "10분 안에 3건 이상"으로 올린다. 한두 건 튀는 것은 공유 DB 지연이
+      # 대부분이라(재측정 시 DB 안 시간 6~9ms) 알림만 쌓였다. 지난 7일 기준 5분 창 69회 → 10분 창 2회.
+      # 한 건이라도 2초를 넘으면 아래 slow-query-over-2s가 따로 울린다.
       # improvable="true"만 세므로 known-slow-queries.yml 등재 query_id는 제외된다.
       # query_id별 Timer(app_slow_query_seconds)가 아니라 전용 Counter를 읽는다 — Timer 시리즈는 첫 관측 때 값 1로 태어나
       # increase()가 그 첫 건을 못 센다(prod 실측 c191f4a5, 2026-09-16). 이 Counter는 BE 기동 시 0으로 등록된다.
       # 이름·경계는 BE SlowQueryObservationHandler.OVER_THRESHOLD_METRIC과 짝 — 한쪽을 바꾸면 다른 쪽도 바꾼다.
+      # 문턱 2.5: increase()는 창 끝을 보간해 3건이 2.9처럼 나올 수 있어 "3건 이상"을 > 2.5로 쓴다.
       - uid: slow-query-count
-        title: Slow Query 발생 (improvable, 500ms 초과)
+        title: Slow Query 반복 (improvable, 10분 안에 500ms 초과 3건 이상)
         noDataState: OK
         condition: C
         data:
           - refId: A
             relativeTimeRange:
-              from: 300
+              from: 600
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum(increase(app_slow_query_over500ms_total{improvable="true"}[5m]))
+              expr: sum(increase(app_slow_query_over500ms_total{improvable="true"}[10m]))
               instant: true
           - refId: C
             relativeTimeRange:
-              from: 300
+              from: 600
               to: 0
             datasourceUid: __expr__
             model:
@@ -487,12 +494,47 @@ groups:
               conditions:
                 - evaluator:
                     type: gt
-                    params: [0]
+                    params: [2.5]
         for: 0s
         labels:
           severity: critical
         annotations:
-          summary: "500ms 초과 improvable 쿼리 {{ $value | printf \"%.0f\" }}건 (최근 5분, known-slow 제외)"
+          summary: "500ms 초과 improvable 쿼리 {{ $value | printf \"%.0f\" }}건 (최근 10분, known-slow 제외)"
+
+      # 한 건이라도 2초를 넘으면 바로 알린다(2026-12-02 운영자 결정, 위 규칙과 짝).
+      # Timer의 _max는 첫 관측부터 값이 잡히므로 increase()의 첫 건 누락 문제가 없다. _max는 약 2분 뒤 사라지므로
+      # max_over_time(10m)으로 평가 사이에 지나간 값도 잡는다.
+      # 지난 7일 실측: c44a32d8 한 쿼리가 2.8~4.5초로 5번 넘었다(11/25·11/26·11/30·12/1 두 번). 그 쿼리가 무엇인지는 아직 못 가렸다.
+      - uid: slow-query-over-2s
+        title: Slow Query 2초 초과 (improvable)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: max by (query_id) (max_over_time(app_slow_query_seconds_max{improvable="true"}[10m]))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "2초 넘은 improvable 쿼리 id={{ $labels.query_id }} — {{ $value | printf \"%.1f\" }}초 (최근 10분)"
 
       # app_slow_query metric: BE에서 100ms 초과 JDBC 쿼리에만 query_id + improvable 라벨로 기록.
       # improvable="true" 만 알람 대상 — known-slow-queries.yml 등재 query_id 는 자동 제외.
