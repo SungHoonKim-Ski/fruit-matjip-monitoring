@@ -83,7 +83,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum(increase(http_server_requests_seconds_count{status=~"5.."}[5m]))
+              expr: sum((increase(http_server_requests_seconds_count{status=~"5.."}[5m]) or (http_server_requests_seconds_count{status=~"5.."} unless http_server_requests_seconds_count{status=~"5.."} offset 5m)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -181,7 +181,7 @@ groups:
             datasourceUid: prometheus
             model:
               expr: >
-                sum(increase(onuljang_payment_failure_total{reason="system"}[10m]))
+                sum((increase(onuljang_payment_failure_total{reason="system"}[10m]) or (onuljang_payment_failure_total{reason="system"} unless onuljang_payment_failure_total{reason="system"} offset 10m)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -324,7 +324,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum(increase(onuljang_notifications_total{result="fail"}[10m]))
+              expr: sum((increase(onuljang_notifications_total{result="fail"}[10m]) or (onuljang_notifications_total{result="fail"} unless onuljang_notifications_total{result="fail"} offset 10m)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -355,7 +355,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum by (direction) (increase(onuljang_payment_reconcile_mismatch_total[2h]))
+              expr: sum by (direction) ((increase(onuljang_payment_reconcile_mismatch_total[2h]) or (onuljang_payment_reconcile_mismatch_total unless onuljang_payment_reconcile_mismatch_total offset 2h)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -432,7 +432,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum by (path, result) (increase(onuljang_refund_pg_cancel_total{result=~"fail|unrecorded"}[10m]))
+              expr: sum by (path, result) ((increase(onuljang_refund_pg_cancel_total{result=~"fail|unrecorded"}[10m]) or (onuljang_refund_pg_cancel_total{result=~"fail|unrecorded"} unless onuljang_refund_pg_cancel_total{result=~"fail|unrecorded"} offset 10m)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -613,7 +613,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum by (scheduler, method) (increase(onuljang_scheduler_duration_seconds_count{result="failure"}[10m]))
+              expr: sum by (scheduler, method) ((increase(onuljang_scheduler_duration_seconds_count{result="failure"}[10m]) or (onuljang_scheduler_duration_seconds_count{result="failure"} unless onuljang_scheduler_duration_seconds_count{result="failure"} offset 10m)))
               instant: true
           - refId: C
             relativeTimeRange:
