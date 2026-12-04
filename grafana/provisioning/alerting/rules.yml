@@ -741,6 +741,52 @@ groups:
             매일 1회 실행되는 cron이면 다음 실행은 24시간 후이므로 RESOLVED 후에도 데이터 결함은 남아 있을 수 있다.
             데이터 정합성을 직접 검증한 후에만 안전하다고 판단할 것.
 
+      # 카카오 퀵 배차가 기사 없이 끝났다 — 거절(rejected)·결과 불명(unknown)·자동 배차 건너뜀(auto_skipped)·
+      # 기사 배정 실패/강제 종료(driver_lost). BE KakaoQuickDispatchProblemMetric이 센다(fruit-matjip-be 배차 실패 지표 PR).
+      # 주문 상태(「배차완료」 등)는 카카오 배차와 따로 움직여 어드민 목록만으로는 드러나지 않는다(2026-12-04 B2B-261204-014).
+      # 전체 ERROR 로그(logback_events_total)에 걸지 않은 이유: 회원가입 이름 중복·네이버 403 같은 소음이 하루 0~33건이라 묻힌다.
+      # BE가 사유별로 0을 미리 등록하지만, 배포 직후 첫 수집 전에 실패하면 1로 처음 보이므로 'unless offset' 보정을 함께 둔다.
+      # 알림이 없는 것이 정상이고 BE 배포 전에는 지표가 없다 — noDataState: OK.
+      - uid: kakao-quick-dispatch-problem
+        title: 카카오 퀵 배차 실패
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: sum by (reason) ((increase(onuljang_kakao_quick_dispatch_problem_total[10m]) or (onuljang_kakao_quick_dispatch_problem_total unless onuljang_kakao_quick_dispatch_problem_total offset 10m)))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "카카오 퀵 배차 실패 {{ $labels.reason }} {{ $value }}건 (최근 10분) — 기사 없는 주문이 있다"
+          description: |
+            사유: {{ $labels.reason }}
+              rejected = 카카오가 배차 요청을 거절
+              unknown = 배차 요청 결과를 모름(기사가 잡혔는지 확인 필요)
+              auto_skipped = 자동 배차를 걸지 못함(레이트+대형, 예약 시한 지남 등)
+              driver_lost = 기사님 배정 실패 또는 카카오 강제 종료
+            어드민 B2B 주문 목록에서 「퀵 배차 실패」·「배차 결과 확인」 경고가 붙은 주문을 찾아 다시 배차하거나 다른 경로로 보낸다.
+            주문번호·사유는 prod app-all.log에서 "카카오 퀵" ERROR로 검색.
+            RESOLVED는 10분 윈도우가 지났다는 뜻일 뿐 주문이 해결된 것이 아니다.
+
 
   - orgId: 1
     name: onuljang-admin-security
