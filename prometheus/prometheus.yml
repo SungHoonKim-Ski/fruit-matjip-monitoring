@@ -23,3 +23,10 @@ scrape_configs:
     static_configs:
       - targets: ['172.26.14.83:9121']
     scrape_interval: 15s
+
+  # nginx 응답 수 — 같은 compose의 nginx-log-exporter. 앱 서버 nginx가 보낸 접근 로그를 센다.
+  - job_name: 'nginx'
+    metrics_path: '/metrics'
+    static_configs:
+      - targets: ['nginx-log-exporter:4040']
+    scrape_interval: 15s

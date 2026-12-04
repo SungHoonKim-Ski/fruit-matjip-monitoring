@@ -133,6 +133,106 @@ groups:
         annotations:
           summary: "CPU 사용률 {{ $value | printf \"%.0f\" }}%"
 
+      # 앱 메트릭 기반 알림은 앱이 꺼지면 데이터가 끊기고, 끊긴 데이터는 "정상"으로 처리된다(noDataState: OK).
+      # 아래 셋은 그 사각을 메운다 — 손님이 받은 응답을 nginx에서 세고, 수집이 끊긴 것 자체를 장애로 본다.
+      - uid: nginx-own-5xx
+        title: nginx가 직접 돌려준 5xx (앱에 닿지 못한 요청)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # 신규 계열(배포·재기동 뒤 첫 발생)도 세도록 http-5xx-count와 같은 형태.
+              expr: sum by (status) ((increase(nginx_http_response_count_total{answered_by="nginx",status=~"5.."}[5m]) or (nginx_http_response_count_total{answered_by="nginx",status=~"5.."} unless nginx_http_response_count_total{answered_by="nginx",status=~"5.."} offset 5m)))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "nginx가 직접 {{ $labels.status }} 응답 {{ $value | printf \"%.0f\" }}건 (최근 5분) — 502 앱 꺼짐·연결 실패 / 503 요청 제한 / 504 시간 초과"
+
+      - uid: be-unreachable
+        title: BE에 닿지 않음 (파랑·초록 모두 응답 없음)
+        # up은 대상이 설정돼 있으면 0이라도 늘 있다. 값이 아예 없으면 Prometheus 설정이 깨진 것이라 그것도 알린다.
+        noDataState: Alerting
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # 블루그린이라 평소 한쪽은 down이 정상이다. 둘 다 0일 때만 앱이 없는 것.
+              expr: sum(up{job="onuljang-be"})
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "BE 파랑·초록 모두 1분 넘게 응답 없음 — 앱이 꺼졌거나 끄고 켜기 배포 중"
+
+      - uid: nginx-metrics-silent
+        title: nginx 응답 수집 끊김
+        noDataState: Alerting
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # exporter가 죽었거나(up=0) nginx가 로그를 안 보내면(응답 수 증가 0) 둘 다 0이 된다.
+              # 새벽에도 10분에 15건 이상 들어온다(2026-12-03 실측) — 30분 동안 0이면 수집 경로가 끊긴 것.
+              expr: min(up{job="nginx"}) * clamp_max(sum(rate(nginx_http_response_count_total[30m])) or vector(0), 1) > bool 0
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: lt
+                    params: [1]
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "nginx 응답 수가 들어오지 않음 — ops 박스 nginx-log-exporter 또는 앱 서버 nginx syslog 설정 확인"
+
   - orgId: 1
     name: onuljang-business
     folder: Onuljang Alerts
