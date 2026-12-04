@@ -47,6 +47,19 @@ services:
       - prometheus
     restart: unless-stopped
 
+  nginx-log-exporter:
+    # 손님이 실제로 받은 응답을 nginx에서 센다. 앱 메트릭은 앱이 꺼졌거나 nginx가 직접 답한 응답(502·503)을 볼 수 없다.
+    # 앱 서버 nginx가 사설망 UDP로 접근 로그를 보낸다 — 사설 IP에만 연다. 설정·근거는 nginx-log-exporter/config.hcl.
+    image: quay.io/martinhelmich/prometheus-nginxlog-exporter:v1.11.0
+    container_name: onuljang-nginx-log-exporter
+    mem_limit: 64m
+    command: ['-config-file', '/etc/prometheus-nginxlog-exporter.hcl']
+    ports:
+      - "172.26.14.83:5531:5531/udp"
+    volumes:
+      - ./nginx-log-exporter/config.hcl:/etc/prometheus-nginxlog-exporter.hcl:ro
+    restart: unless-stopped
+
 volumes:
   prometheus_data:
   grafana_data:
