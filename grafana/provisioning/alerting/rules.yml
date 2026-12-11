@@ -570,8 +570,12 @@ groups:
       # increase()가 그 첫 건을 못 센다(prod 실측 c191f4a5, 2026-09-16). 이 Counter는 BE 기동 시 0으로 등록된다.
       # 이름·경계는 BE SlowQueryObservationHandler.OVER_THRESHOLD_METRIC과 짝 — 한쪽을 바꾸면 다른 쪽도 바꾼다.
       # 문턱 2.5: increase()는 창 끝을 보간해 3건이 2.9처럼 나올 수 있어 "3건 이상"을 > 2.5로 쓴다.
+      # 2026-12-11 운영자 결정: 고객 요청(origin="customer")만 센다. 운영 화면(/api/admin·/api/internal)과 스케줄러의
+      # 0.5초 지연은 공유 DB가 잠깐 멈추는 것이 대부분이라 알림만 쌓였다(12/9~10 느린 쿼리 21건 중 고객 요청 1건, 출고일 리포트는
+      # DB 안 12~17ms). 감지는 그대로다 — operator·background도 같은 Counter에 쌓이고, 2초 초과는 아래 규칙이
+      # 경로와 무관하게 울린다. origin 라벨은 BE SlowQueryObservationHandler가 단다 — BE가 먼저 배포돼야 이 규칙이 센다.
       - uid: slow-query-count
-        title: Slow Query 반복 (improvable, 10분 안에 500ms 초과 3건 이상)
+        title: Slow Query 반복 (고객 요청, 10분 안에 500ms 초과 3건 이상)
         noDataState: OK
         condition: C
         data:
@@ -581,7 +585,7 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
-              expr: sum(increase(app_slow_query_over500ms_total{improvable="true"}[10m]))
+              expr: sum(increase(app_slow_query_over500ms_total{improvable="true",origin="customer"}[10m]))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -599,7 +603,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "500ms 초과 improvable 쿼리 {{ $value | printf \"%.0f\" }}건 (최근 10분, known-slow 제외)"
+          summary: "고객 요청 중 500ms 초과 쿼리 {{ $value | printf \"%.0f\" }}건 (최근 10분, known-slow 제외)"
 
       # 한 건이라도 2초를 넘으면 바로 알린다(2026-12-02 운영자 결정, 위 규칙과 짝).
       # Timer의 _max는 첫 관측부터 값이 잡히므로 increase()의 첫 건 누락 문제가 없다. _max는 약 2분 뒤 사라지므로
