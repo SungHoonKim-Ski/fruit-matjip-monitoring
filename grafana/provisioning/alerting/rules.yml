@@ -599,6 +599,46 @@ groups:
             Toss 콘솔에서 승인 여부를 본 뒤 직접 취소하거나 주문을 맞춘다.
             DB: SELECT * FROM b2b_stock_reservations WHERE status = 'NEEDS_REVIEW' OR approval_unknown_reported_at IS NOT NULL ORDER BY id DESC LIMIT 20;
 
+      # 승인 고아 자동 취소 배치는 10분마다 돌고, 실패한 건은 풀릴 때까지 회차마다 다시 센다. 창을 30분으로 두어
+      # 회차 사이에 알림이 꺼졌다 켜지지 않게 한다. 재기동 뒤 첫 실패는 값 1로 태어나 increase()에 안 잡히므로
+      # 새로 생긴 계열을 함께 센다(payment-failure-rate와 같은 방식).
+      - uid: payment-orphan-cancel-failure
+        title: 승인만 남은 결제 자동 취소 실패
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                sum((increase(onuljang_payment_orphan_total{result="failed"}[30m]) or (onuljang_payment_orphan_total{result="failed"} unless onuljang_payment_orphan_total{result="failed"} offset 30m)))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "승인만 남은 결제 자동 취소 실패 {{ $value }}회 (최근 30분, 같은 건 재시도 포함)"
+          description: |
+            주문 없이 끝난 결제의 토스 상태 조회나 승인 취소가 실패했다. 고객 돈만 빠진 상태일 수 있다.
+            배치가 10분마다 다시 시도한다. 계속 울리면 사람이 처리한다.
+            처리: BE 로그에서 "[PaymentOrderOrphanCancel]" ERROR 줄의 sessionKey를 찾아 토스 콘솔에서 주문번호로 조회하고,
+            승인 완료(DONE)면 직접 취소한다.
+
   - orgId: 1
     name: onuljang-slow-query
     folder: Onuljang Alerts
