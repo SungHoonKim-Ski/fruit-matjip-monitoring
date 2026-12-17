@@ -639,6 +639,50 @@ groups:
             처리: BE 로그에서 "[PaymentOrderOrphanCancel]" ERROR 줄의 sessionKey를 찾아 토스 콘솔에서 주문번호로 조회하고,
             승인 완료(DONE)면 직접 취소한다.
 
+      # 에스크로 배송정보 자동 등록이 실패했거나, 등록한 운송장이 나중에 지워진 건은 어드민 실패 목록에 남는다.
+      # 사람이 다시 등록하거나 처리 완료로 내리기 전까지 줄지 않으므로, 한 건이라도 있으면 울리고 하루 1번만 다시 보낸다.
+      # 등록이 안 된 채 두면 토스 구매확정 기한이 시작되지 않아 정산이 묶인다.
+      # max: 블루그린 전환 중 두 JVM이 같은 DB 건수를 함께 내보내도 두 배로 세지 않는다.
+      - uid: escrow-delivery-failures
+        title: 에스크로 배송정보 등록 실패
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: max(onuljang_escrow_delivery_listed)
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 5m
+        labels:
+          severity: warning
+          # 처리되기 전까지 같은 건수가 이어지는 알림이라 policies.yml의 하위 경로가 하루 1번만 다시 보낸다.
+          repeat: daily
+        annotations:
+          summary: "에스크로 배송정보 등록 실패 목록 {{ $value }}건 — 다시 등록하거나 처리 완료로 내려야 정산이 풀린다"
+          description: |
+            토스 에스크로 배송정보 자동 등록이 실패했거나, 등록한 뒤 운송장이 지워진 결제가 있다.
+            목록: 어드민 API GET /api/admin/shop/escrow-deliveries/failures (실패 사유·가능한 조치가 함께 나온다. 어드민 화면은 아직 없다).
+            조치: 다시 등록(POST .../{id}/retry) 또는 상점관리자에서 직접 처리한 뒤 처리 완료(POST .../{id}/resolve, 메모 필수).
+            DB: SELECT id, payment_order_id, status, failure_reason, first_failed_at FROM escrow_delivery_registrations
+                WHERE resolved_at IS NULL AND (status = 'FAILED' OR (status = 'REGISTERED' AND shipment_removed_at IS NOT NULL));
+            지표는 5분마다 갱신된다 — 처리 뒤 RESOLVED까지 최대 10분 걸린다.
+
   - orgId: 1
     name: onuljang-slow-query
     folder: Onuljang Alerts
