@@ -932,6 +932,9 @@ groups:
       # or는 같은 admin_id면 왼쪽을 남기므로 그 0이 오른쪽의 1을 가린다.
       # sum by (admin_id): 블루그린 두 자리(9090·9091)를 합친다. 각 JVM은 자기가 본 이벤트만 센다.
       # 알림이 없는 것이 정상이고 BE 배포 전에는 메트릭 자체가 없다 — noDataState: OK.
+      # admin_id 10(피클)은 알림에서 뺀다(운영자 결정 2026-12-18). 클라우드에서 로그인해 접속할 때마다 대역이 바뀌어
+      # 12/15~18에 새 대역 38개가 쌓였다. 알림만 빼므로 BE는 그대로 admin_known_networks 행·[AdminNewNetwork] 로그·
+      # 메트릭을 남긴다. 그 계정의 대역 흐름은 Prometheus에서 onuljang_admin_new_network_total{admin_id="10"}으로 본다.
       - uid: admin-new-network
         title: 관리자 처음 보는 IP 대역 접속
         noDataState: OK
@@ -944,9 +947,9 @@ groups:
             datasourceUid: prometheus
             model:
               expr: >
-                (sum by (admin_id) (increase(onuljang_admin_new_network_total[10m])) > 0)
+                (sum by (admin_id) (increase(onuljang_admin_new_network_total{admin_id!="10"}[10m])) > 0)
                 or
-                sum by (admin_id) (onuljang_admin_new_network_total unless onuljang_admin_new_network_total offset 10m)
+                sum by (admin_id) (onuljang_admin_new_network_total{admin_id!="10"} unless onuljang_admin_new_network_total offset 10m)
               instant: true
           - refId: C
             relativeTimeRange:
