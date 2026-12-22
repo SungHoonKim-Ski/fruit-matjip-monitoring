@@ -599,6 +599,84 @@ groups:
             Toss 콘솔에서 승인 여부를 본 뒤 직접 취소하거나 주문을 맞춘다.
             DB: SELECT * FROM b2b_stock_reservations WHERE status = 'NEEDS_REVIEW' OR approval_unknown_reported_at IS NOT NULL ORDER BY id DESC LIMIT 20;
 
+      # 고객 화면이 신고한 오류(BE ClientErrorMetric). 서버까지 오지 않는 문제라 BE 오류 알림으로는 보이지 않는다.
+      # BE가 종류·화면·표면 조합마다 0으로 등록하므로 'unless offset' 보정이 필요 없다. 라벨은 BE enum을 소문자로 쓴 값이다.
+      # BE가 같은 IP·같은 종류를 10분에 2번까지만 세므로 한 사람이 새로고침을 반복해도 혼자서는 울리지 않는다.
+      # 문턱은 임시값이다 — 신고가 처음 쌓이는 기능이라 평소 건수를 모른다. 배포 1주 뒤 실제 건수로 다시 정한다.
+      # increase()는 창 끝을 늘려 계산해 정수가 아니므로 문턱을 0.5 낮춰 둔다(2.5 = 3건 이상).
+      - uid: client-error-payment-screen
+        title: 결제 화면 오류 (10분 안에 3건 이상)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                sum by (kind, screen) (increase(onuljang_client_errors_total{kind=~"script_load|js_error|widget_load", screen=~"checkout|b2b_checkout|order"}[10m]))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [2.5]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "결제 화면 오류 {{ $values.A.Value | printf \"%.0f\" }}건 ({{ $labels.screen }} · {{ $labels.kind }}, 최근 10분)"
+          description: |
+            screen: checkout 매장·택배 결제 · b2b_checkout 거래처 결제 · order 주문 상세(추가 상자 결제 포함)
+            kind: script_load 화면 파일을 못 받음 · js_error 화면 코드 오류 · widget_load 결제 위젯이 안 뜸
+            먼저 그 화면을 직접 열어 결제창이 뜨는지 본다. 코드 위치는 BE 로그에서 "[ClientError]"를 찾아 code를 본다.
+            방금 화면(FE)을 배포했으면 되돌릴지 먼저 판단한다.
+
+      - uid: client-error-burst
+        title: 고객 화면 오류 급증 (10분 안에 10건 이상)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                sum by (kind) (increase(onuljang_client_errors_total{kind!="agreement_missing"}[10m]))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [9.5]
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "고객 화면 오류 {{ $values.A.Value | printf \"%.0f\" }}건 ({{ $labels.kind }}, 최근 10분)"
+          description: |
+            kind: script_load 화면 파일을 못 받음 · js_error 화면 코드 오류 · widget_load 결제 위젯이 안 뜸 · payment_rejected 결제창이 결제를 거절함
+            약관 미동의 거절(agreement_missing)은 정상 이용 중에도 나서 뺐다.
+            BE 로그에서 "[ClientError]"를 찾아 화면(screen)·앱 여부(surface)·code가 한쪽에 몰렸는지 본다.
+
       # 승인 고아 자동 취소 배치는 10분마다 돌고, 실패한 건은 풀릴 때까지 회차마다 다시 센다. 창을 30분으로 두어
       # 회차 사이에 알림이 꺼졌다 켜지지 않게 한다. 재기동 뒤 첫 실패는 값 1로 태어나 increase()에 안 잡히므로
       # 새로 생긴 계열을 함께 센다(payment-failure-rate와 같은 방식).
