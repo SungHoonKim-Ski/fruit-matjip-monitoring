@@ -301,6 +301,80 @@ groups:
         annotations:
           summary: "PG 시스템 결제 실패 {{ $value }}건 (최근 10분)"
 
+      # 결제를 시작하고 15분이 지나도록 결제하지 못한 사람이 절반 이상이면 울린다(운영자 결정 2026-12-22).
+      # 토스 결제창 안에서 막히면 서버에 오류가 오지 않아 위 payment-failure-rate로는 보이지 않는다.
+      # BE CheckoutUnpaidUserService가 5분마다 DB에서 사람 단위로 센다. 전체는 최근 1시간, 매장·택배·B2B는 최근 2시간.
+      # 전체 8명, 채널별 5명보다 적으면 판정하지 않는다 — 결과가 비므로 noDataState: OK.
+      # 문턱 근거: 운영 4주(11/24~12/21) 백테스트에서 전체 0회·택배 1회·매장 1회·B2B 0회.
+      # max: 블루그린 전환 중 두 JVM이 같은 DB 값을 함께 내보내도 두 배로 세지 않는다.
+      - uid: checkout-unpaid-users
+        title: 결제 미완료 급증 (시작한 사람의 절반 이상)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                100 * max by (channel) (onuljang_checkout_unpaid_users{channel="all"})
+                / (max by (channel) (onuljang_checkout_started_users{channel="all"}) >= 8)
+                or
+                100 * max by (channel) (onuljang_checkout_unpaid_users{channel!="all"})
+                / (max by (channel) (onuljang_checkout_started_users{channel!="all"}) >= 5)
+              instant: true
+          - refId: unpaid
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                max by (channel) (onuljang_checkout_unpaid_users)
+              instant: true
+          - refId: started
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                max by (channel) (onuljang_checkout_started_users)
+              instant: true
+          - refId: uptime
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                0 * max by (channel) (onuljang_checkout_started_users)
+                + scalar((time() - max(process_start_time_seconds{job="onuljang-be"})) / 60)
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gte
+                    params: [50]
+        for: 0s
+        labels:
+          severity: critical
+        annotations:
+          summary: "[{{ $labels.channel }}] 결제를 시작한 {{ $values.started.Value | printf \"%.0f\" }}명 중 {{ $values.unpaid.Value | printf \"%.0f\" }}명이 15분 넘게 결제하지 못함"
+          description: |
+            channel: all 전체(최근 1시간) · store 매장 · courier 택배 · b2b 거래처(최근 2시간)
+            BE 마지막 재시작: {{ $values.uptime.Value | printf "%.0f" }}분 전. 화면(FE) 배포는 여기에 안 보이니 배포 기록을 함께 본다.
+            먼저 결제창이 열리는지 직접 확인하고, GA4 checkout_step의 payment_blocked·payment_window_closed 사유를 본다.
+
   - orgId: 1
     name: onuljang-delivery
     folder: Onuljang Alerts
