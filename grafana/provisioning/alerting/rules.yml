@@ -134,9 +134,9 @@ groups:
           summary: "CPU 사용률 {{ $value | printf \"%.0f\" }}%"
 
       # 앱 메트릭 기반 알림은 앱이 꺼지면 데이터가 끊기고, 끊긴 데이터는 "정상"으로 처리된다(noDataState: OK).
-      # 아래 셋은 그 사각을 메운다 — 손님이 받은 응답을 nginx에서 세고, 수집이 끊긴 것 자체를 장애로 본다.
+      # 아래 넷은 그 사각을 메운다 — 손님이 받은 응답을 nginx에서 세고, 수집이 끊긴 것 자체를 장애로 본다.
       - uid: nginx-own-5xx
-        title: nginx가 직접 돌려준 5xx (앱에 닿지 못한 요청)
+        title: nginx가 직접 돌려준 5xx (앱에 닿지 못한 요청, 요청 제한 503 제외)
         noDataState: OK
         condition: C
         data:
@@ -146,8 +146,9 @@ groups:
               to: 0
             datasourceUid: prometheus
             model:
+              # 503은 요청 제한(limit_req)이 막은 것이라 장애가 아니다. 아래 nginx-rate-limited가 따로 본다.
               # 신규 계열(배포·재기동 뒤 첫 발생)도 세도록 http-5xx-count와 같은 형태.
-              expr: sum by (status) ((increase(nginx_http_response_count_total{answered_by="nginx",status=~"5.."}[5m]) or (nginx_http_response_count_total{answered_by="nginx",status=~"5.."} unless nginx_http_response_count_total{answered_by="nginx",status=~"5.."} offset 5m)))
+              expr: sum by (status) ((increase(nginx_http_response_count_total{answered_by="nginx",status=~"5..",status!="503"}[5m]) or (nginx_http_response_count_total{answered_by="nginx",status=~"5..",status!="503"} unless nginx_http_response_count_total{answered_by="nginx",status=~"5..",status!="503"} offset 5m)))
               instant: true
           - refId: C
             relativeTimeRange:
@@ -165,7 +166,40 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "nginx가 직접 {{ $labels.status }} 응답 {{ $value | printf \"%.0f\" }}건 (최근 5분) — 502 앱 꺼짐·연결 실패 / 503 요청 제한 / 504 시간 초과"
+          summary: "nginx가 직접 {{ $labels.status }} 응답 {{ $value | printf \"%.0f\" }}건 (최근 5분) — 502 앱 꺼짐·연결 실패 / 504 시간 초과"
+
+      - uid: nginx-rate-limited
+        title: nginx 요청 제한에 걸린 요청이 많음 (503)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              # 한 IP가 화면 여러 개를 한꺼번에 열면 수십 건씩 난다(2026-11-18 53건, 12-27 38건). 그보다 훨씬 많을 때만 알린다.
+              # 신규 계열(배포·재기동 뒤 첫 발생)도 세도록 http-5xx-count와 같은 형태.
+              expr: sum((increase(nginx_http_response_count_total{answered_by="nginx",status="503"}[5m]) or (nginx_http_response_count_total{answered_by="nginx",status="503"} unless nginx_http_response_count_total{answered_by="nginx",status="503"} offset 5m)))
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [100]
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "nginx 요청 제한으로 막힌 요청 {{ $value | printf \"%.0f\" }}건 (최근 5분) — 한 IP가 몰아 부른 것인지 nginx error.log의 limiting requests에서 client를 확인"
 
       - uid: be-unreachable
         title: BE에 닿지 않음 (파랑·초록 모두 응답 없음)
