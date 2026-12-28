@@ -1126,3 +1126,54 @@ groups:
             상세(이름·대역·새 IP·이전 IP·자동 로그인 여부)는 prod app-all.log에서 [AdminNewNetwork] 검색.
             본인 접속이 아니면 SPRING_SESSION 테이블에서 그 세션 행을 지운다(원격 끊기 화면은 아직 없다).
             RESOLVED는 10분 윈도우가 지났다는 뜻일 뿐이다.
+
+
+  - orgId: 1
+    name: onuljang-store
+    folder: Onuljang Alerts
+    interval: 1m
+    rules:
+      # 매장 포스 수집이 30분 넘게 멈추면 울린다. 고객 화면 "현재 매장 재고"는 그동안 숫자를 숨기고 있다.
+      # BE StorePosSyncWatchdog이 멈춤 한 건마다 onuljang_store_pos_sync_stalled_total을 1 올리고, 수집이 돌아올 때까지 다시 올리지 않는다.
+      # 오늘 입력한 품목이 없거나 수집 이력이 없으면 올리지 않는다 — 그래서 알림이 없는 것이 정상이고 BE 배포 전에는 메트릭 자체가 없다(noDataState: OK).
+      # 이 카운터는 첫 증가 때 값 1로 태어나 increase()가 그 첫 건을 못 센다(admin-new-network 주석과 같은 이유).
+      # 그래서 "30분 전에는 없던 시리즈"를 or로 함께 본다. 왼쪽의 > 0은 지우면 안 된다 — 갓 태어난 시리즈의 0이 오른쪽 1을 가린다.
+      # sum: 블루그린 두 자리(9090·9091)를 합친다.
+      - uid: store-pos-sync-stalled
+        title: 매장 포스 수집 멈춤 (고객 재고 숫자 숨김 중)
+        noDataState: OK
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: >
+                (sum(increase(onuljang_store_pos_sync_stalled_total[30m])) > 0)
+                or
+                sum(onuljang_store_pos_sync_stalled_total unless onuljang_store_pos_sync_stalled_total offset 30m)
+              instant: true
+          - refId: C
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]
+        for: 0s
+        labels:
+          severity: warning
+        annotations:
+          summary: "매장 포스 수집이 30분 넘게 멈췄어요 — 고객 화면 재고 숫자가 숨겨져 있어요"
+          description: |
+            매장 맥의 퍼스트포스 수집기(store-sales store_pos_job)가 30분 넘게 판매 숫자를 보내지 않았다.
+            그동안 고객용 매장 재고 조회는 숫자를 비워 내보낸다(stale). 고객 화면이 붙으면 그 화면의 재고 숫자가 숨는다.
+            확인 순서: 매장 맥 전원·네트워크 → 퍼스트포스 로그인 세션 만료(수집기 슬랙 알림 확인) → prod app-all.log에서 [StorePosSyncStalled] 검색.
+            수집이 다시 들어오면 화면은 자동으로 돌아온다. RESOLVED는 30분 윈도우가 지났다는 뜻일 뿐이다.
